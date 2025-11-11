@@ -1,0 +1,7 @@
+main:
+  steps:
+  - get_time:
+      call: http.get
+      args:
+        url: https://example.com
+      result: return_result
