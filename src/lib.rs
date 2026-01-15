@@ -1,4 +1,4 @@
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 use serde_yaml;
 use std::collections::HashMap;
 
@@ -9,6 +9,8 @@ pub struct Workflow {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Steps {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<HashMap<String, serde_yaml::Value>>,
     pub steps: Vec<Step>,
 }
 
@@ -16,6 +18,12 @@ pub struct Steps {
 pub struct Step {
     #[serde(flatten)]
     pub inner: HashMap<String, StepBody>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Assign {
+    pub var: String,
+    pub value: serde_yaml::Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -33,15 +41,28 @@ pub enum StepBody {
     Return {
         r#return: serde_yaml::Value,
     },
+    Assign {
+        assigns: Vec<(String, serde_yaml::Value)>,
+    },
 }
 
 impl Workflow {
     pub fn new() -> Self {
-        Self { main: Steps { steps: vec![] } }
+        Self {
+            main: Steps {
+                params: None,
+                steps: vec![],
+            },
+        }
+    }
+
+    pub fn params(mut self, params: HashMap<String, serde_yaml::Value>) -> Self {
+        // TODO: Some の場合どうなるか考える
+        self.main.params = Some(params);
+        self
     }
 
     pub fn step(mut self, step: Step) -> Self {
-
         self.main.steps.push(step);
         self
     }
@@ -63,7 +84,8 @@ impl Step {
                 next: None,
             },
         );
-        Step { inner }    }
+        Step { inner }
+    }
 
     pub fn with_arg(mut self, key: &str, value: impl Into<serde_yaml::Value>) -> Self {
         let (_, body) = self.inner.iter_mut().next().unwrap();
@@ -77,21 +99,27 @@ impl Step {
     pub fn with_next(mut self, next: &str) -> Self {
         let (_, body) = self.inner.iter_mut().next().unwrap();
         if let StepBody::Call { next: n, .. } = body {
-         *n = Some(next.to_string());
+            *n = Some(next.to_string());
         }
         self
     }
 
-    
+    pub fn assign<S: Into<String>>(
+        step_name: S,
+        assigns: Vec<(String, serde_yaml::Value)>,
+    ) -> Self {
+        Step {
+            inner: HashMap::from([(step_name.into(), StepBody::Assign { assigns })]),
+        }
+    }
+
     pub fn with_result(mut self, result: &str) -> Self {
-                let (_, body) = self.inner.iter_mut().next().unwrap();
+        let (_, body) = self.inner.iter_mut().next().unwrap();
         if let StepBody::Call { result: n, .. } = body {
             *n = Some(result.to_string());
         }
         self
     }
-
-
 
     pub fn return_step(name: &str, value: impl Into<serde_yaml::Value>) -> Self {
         let mut inner = HashMap::new();

@@ -1,7 +1,9 @@
 main:
+  params:
+    url: https://example.com
   steps:
   - get_time:
       call: http.get
       args:
-        url: https://example.com
+        url: ${url}
       result: return_result
