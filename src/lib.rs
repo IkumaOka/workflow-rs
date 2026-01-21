@@ -27,6 +27,12 @@ pub struct Assign {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct SwitchCondition {
+    pub condition: String,
+    pub next: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StepBody {
     Call {
@@ -43,6 +49,11 @@ pub enum StepBody {
     },
     Assign {
         assigns: Vec<(String, serde_yaml::Value)>,
+    },
+    Switch {
+        switch: Vec<SwitchCondition>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<String>,
     },
 }
 
@@ -100,6 +111,8 @@ impl Step {
         let (_, body) = self.inner.iter_mut().next().unwrap();
         if let StepBody::Call { next: n, .. } = body {
             *n = Some(next.to_string());
+        } else if let StepBody::Switch { next: n, .. } = body {
+            *n = Some(next.to_string());
         }
         self
     }
@@ -130,5 +143,28 @@ impl Step {
             },
         );
         Step { inner }
+    }
+
+    pub fn switch(name: &str) -> Self {
+        let mut inner = HashMap::new();
+        inner.insert(
+            name.to_string(),
+            StepBody::Switch {
+                switch: vec![],
+                next: None,
+            },
+        );
+        Step { inner }
+    }
+
+    pub fn with_condition(mut self, condition: &str, next: &str) -> Self {
+        let (_, body) = self.inner.iter_mut().next().unwrap();
+        if let StepBody::Switch { switch, .. } = body {
+            switch.push(SwitchCondition {
+                condition: condition.to_string(),
+                next: next.to_string(),
+            });
+        }
+        self
     }
 }
