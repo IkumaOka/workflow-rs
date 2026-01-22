@@ -5,6 +5,8 @@ use std::collections::HashMap;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Workflow {
     pub main: Steps,
+    #[serde(flatten)]
+    pub subworkflows: HashMap<String, Steps>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -60,26 +62,47 @@ pub enum StepBody {
 impl Workflow {
     pub fn new() -> Self {
         Self {
-            main: Steps {
-                params: None,
-                steps: vec![],
-            },
+            main: Steps::new(),
+            subworkflows: HashMap::new(),
         }
     }
 
     pub fn params(mut self, params: HashMap<String, serde_yaml::Value>) -> Self {
-        // TODO: Some の場合どうなるか考える
-        self.main.params = Some(params);
+        self.main = self.main.params(params);
         self
     }
 
     pub fn step(mut self, step: Step) -> Self {
-        self.main.steps.push(step);
+        self.main = self.main.step(step);
+        self
+    }
+
+    pub fn add_subworkflow(mut self, name: impl Into<String>, steps: Steps) -> Self {
+        self.subworkflows.insert(name.into(), steps);
         self
     }
 
     pub fn to_yaml(&self) -> String {
         serde_yaml::to_string(&self).unwrap()
+    }
+}
+
+impl Steps {
+    pub fn new() -> Self {
+        Self {
+            params: None,
+            steps: vec![],
+        }
+    }
+
+    pub fn params(mut self, params: HashMap<String, serde_yaml::Value>) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    pub fn step(mut self, step: Step) -> Self {
+        self.steps.push(step);
+        self
     }
 }
 
