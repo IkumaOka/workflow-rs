@@ -36,6 +36,41 @@ pub struct SwitchCondition {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(untagged)]
+pub enum RetryPolicy {
+    Definition(String),
+    Config(RetryConfig),
+}
+
+impl From<&str> for RetryPolicy {
+    fn from(s: &str) -> Self {
+        RetryPolicy::Definition(s.to_string())
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RetryConfig {
+    pub predicate: String,
+    pub max_retries: u32,
+    pub backoff: Backoff,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Backoff {
+    pub initial_delay: u32,
+    pub max_delay: u32,
+    pub multiplier: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Except {
+    #[serde(rename = "as")]
+    pub r#as: String,
+    #[serde(flatten)]
+    pub steps: Steps,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
 pub enum StepBody {
     Call {
         call: String,
@@ -56,6 +91,13 @@ pub enum StepBody {
         switch: Vec<SwitchCondition>,
         #[serde(skip_serializing_if = "Option::is_none")]
         next: Option<String>,
+    },
+    Try {
+        r#try: Steps,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retry: Option<RetryPolicy>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        except: Option<Except>,
     },
 }
 
@@ -187,6 +229,35 @@ impl Step {
                 condition: condition.to_string(),
                 next: next.to_string(),
             });
+        }
+        self
+    }
+
+    pub fn try_step(name: &str, steps: Steps) -> Self {
+        let mut inner = HashMap::new();
+        inner.insert(
+            name.to_string(),
+            StepBody::Try {
+                r#try: steps,
+                retry: None,
+                except: None,
+            },
+        );
+        Step { inner }
+    }
+
+    pub fn with_retry(mut self, policy: impl Into<RetryPolicy>) -> Self {
+        let (_, body) = self.inner.iter_mut().next().unwrap();
+        if let StepBody::Try { retry, .. } = body {
+            *retry = Some(policy.into());
+        }
+        self
+    }
+
+    pub fn with_except(mut self, except: Except) -> Self {
+        let (_, body) = self.inner.iter_mut().next().unwrap();
+        if let StepBody::Try { except: e, .. } = body {
+            *e = Some(except);
         }
         self
     }
