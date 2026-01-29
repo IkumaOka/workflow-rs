@@ -29,9 +29,14 @@ pub struct Assign {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct SwitchCondition {
+pub struct SwitchCase {
     pub condition: String,
-    pub next: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Steps>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub body: Option<Box<StepBody>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -39,6 +44,45 @@ pub struct SwitchCondition {
 pub enum RetryPolicy {
     Definition(String),
     Config(RetryConfig),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StepBody {
+    Call {
+        call: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        args: Option<HashMap<String, serde_yaml::Value>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<String>,
+    },
+    Return {
+        r#return: serde_yaml::Value,
+    },
+    Assign {
+        assigns: Vec<(String, serde_yaml::Value)>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<String>,
+    },
+    Switch {
+        switch: Vec<SwitchCase>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<String>,
+    },
+    Try {
+        r#try: Steps,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retry: Option<RetryPolicy>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        except: Option<Except>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<String>,
+    },
+    Raise {
+        raise: serde_yaml::Value,
+    },
 }
 
 impl From<&str> for RetryPolicy {
@@ -67,38 +111,6 @@ pub struct Except {
     pub r#as: String,
     #[serde(flatten)]
     pub steps: Steps,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum StepBody {
-    Call {
-        call: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        args: Option<HashMap<String, serde_yaml::Value>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        result: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        next: Option<String>,
-    },
-    Return {
-        r#return: serde_yaml::Value,
-    },
-    Assign {
-        assigns: Vec<(String, serde_yaml::Value)>,
-    },
-    Switch {
-        switch: Vec<SwitchCondition>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        next: Option<String>,
-    },
-    Try {
-        r#try: Steps,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        retry: Option<RetryPolicy>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        except: Option<Except>,
-    },
 }
 
 impl Workflow {
@@ -174,10 +186,13 @@ impl Step {
 
     pub fn with_next(mut self, next: &str) -> Self {
         let (_, body) = self.inner.iter_mut().next().unwrap();
-        if let StepBody::Call { next: n, .. } = body {
-            *n = Some(next.to_string());
-        } else if let StepBody::Switch { next: n, .. } = body {
-            *n = Some(next.to_string());
+        let next_val = Some(next.to_string());
+        match body {
+            StepBody::Call { next: n, .. } => *n = next_val,
+            StepBody::Switch { next: n, .. } => *n = next_val,
+            StepBody::Assign { next: n, .. } => *n = next_val,
+            StepBody::Try { next: n, .. } => *n = next_val,
+            _ => {}
         }
         self
     }
@@ -187,7 +202,13 @@ impl Step {
         assigns: Vec<(String, serde_yaml::Value)>,
     ) -> Self {
         Step {
-            inner: HashMap::from([(step_name.into(), StepBody::Assign { assigns })]),
+            inner: HashMap::from([(
+                step_name.into(),
+                StepBody::Assign {
+                    assigns,
+                    next: None,
+                },
+            )]),
         }
     }
 
@@ -225,12 +246,33 @@ impl Step {
     pub fn with_condition(mut self, condition: &str, next: &str) -> Self {
         let (_, body) = self.inner.iter_mut().next().unwrap();
         if let StepBody::Switch { switch, .. } = body {
-            switch.push(SwitchCondition {
+            switch.push(SwitchCase {
                 condition: condition.to_string(),
-                next: next.to_string(),
+                next: Some(next.to_string()),
+                steps: None,
+                body: None,
             });
         }
         self
+    }
+
+    pub fn with_switch_case(mut self, case: SwitchCase) -> Self {
+        let (_, body) = self.inner.iter_mut().next().unwrap();
+        if let StepBody::Switch { switch, .. } = body {
+            switch.push(case);
+        }
+        self
+    }
+
+    pub fn raise_step(name: &str, error: impl Into<serde_yaml::Value>) -> Self {
+        let mut inner = HashMap::new();
+        inner.insert(
+            name.to_string(),
+            StepBody::Raise {
+                raise: error.into(),
+            },
+        );
+        Step { inner }
     }
 
     pub fn try_step(name: &str, steps: Steps) -> Self {
@@ -241,6 +283,7 @@ impl Step {
                 r#try: steps,
                 retry: None,
                 except: None,
+                next: None,
             },
         );
         Step { inner }
